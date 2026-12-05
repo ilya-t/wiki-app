@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -180,6 +182,54 @@ func TestFileStructureGenerationSkipsGit(t *testing.T) {
 	if result.Files[0].Name != "README.md" {
 		t.Error("Expecting 'README.md' file. Got: ", result.Files[0])
 		return
+	}
+}
+
+func TestShowNotStagedSkipsUnreadableFile(t *testing.T) {
+	previousPause := hashReadPause
+	hashReadPause = 0
+	t.Cleanup(func() { hashReadPause = previousPause })
+
+	dir := t.TempDir()
+	writeRepoFile(t, dir+"/same.md", "same")
+	writeRepoFile(t, dir+"/changed.md", "server")
+	writeRepoFile(t, dir+"/broken.md", "unreadable")
+
+	sameHash, err := hashOfFile(dir + "/same.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := &DiffProvider{
+		repoDir: dir,
+		hashFile: func(filePath string) (string, error) {
+			if strings.HasSuffix(filePath, "broken.md") {
+				return "", &os.PathError{Op: "read", Path: filePath, Err: syscall.EIO}
+			}
+			return hashOfFile(filePath)
+		},
+	}
+
+	result, err := p.ShowNotStaged(&LocalStatus{
+		Revision: "rev",
+		Files: []*FileHash{
+			{Path: "same.md", Hash: sameHash},
+			{Path: "changed.md", Hash: "different"},
+			{Path: "broken.md", Hash: "whatever"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || result.Files[0] != "changed.md" {
+		t.Fatalf("got %v", result.Files)
+	}
+}
+
+func writeRepoFile(t *testing.T, path string, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
 	}
 }
 

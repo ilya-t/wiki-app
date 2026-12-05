@@ -110,8 +110,18 @@ func (p *ProjectHttpApi) getOutdatedAtLastRevision(w http.ResponseWriter, req *h
 	writeFile(revision+".zip", revision_zip, w, req)
 }
 
+const errorExtraLimit = 200
+
 func join(e error, extra string) error {
-	return errors.New(e.Error() + "\nExtra: " + extra)
+	return errors.New(e.Error() + "\nExtra: " + shorten(extra, errorExtraLimit))
+}
+
+func shorten(s string, limit int) string {
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	return string(r[:limit]) + "..."
 }
 
 func (p *ProjectHttpApi) getStatus(w http.ResponseWriter, req *http.Request) {
