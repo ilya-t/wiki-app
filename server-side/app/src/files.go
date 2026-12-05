@@ -9,6 +9,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 )
 
 type File struct {
@@ -191,8 +193,12 @@ func (p *DiffProvider) ShowNotStaged(status *LocalStatus) (*NotStaged, error) {
 			continue
 		}
 
-		currentHash, err := hashOfFile(filePath)
+		currentHash, err := p.hashPath(filePath)
 		if err != nil {
+			if isEIO(err) {
+				fmt.Printf("skipping unreadable file %s: %v\n", filePath, err)
+				continue
+			}
 			return nil, fmt.Errorf("error hashing file %s: %w", filePath, err)
 		}
 
@@ -218,9 +224,47 @@ func hashOfFile(filePath string) (string, error) {
 	return sha1, nil
 }
 
+const hashReadAttempts = 3
+
+// hashReadPause is the gap between retries when a file read returns EIO.
+// Obsidian rewrites workspace files in place, and a bind mount often returns
+// EIO for the read that races that replace.
+var hashReadPause = 25 * time.Millisecond
+
+type fileHasher func(filePath string) (string, error)
+
+func hashFileWithRetry(hashFile fileHasher, filePath string) (string, error) {
+	var last error
+	for attempt := 0; attempt < hashReadAttempts; attempt++ {
+		hash, err := hashFile(filePath)
+		if err == nil {
+			return hash, nil
+		}
+		last = err
+		if !isEIO(err) || attempt == hashReadAttempts-1 {
+			return "", err
+		}
+		time.Sleep(hashReadPause)
+	}
+	return "", last
+}
+
+func isEIO(err error) bool {
+	return errors.Is(err, syscall.EIO)
+}
+
 type DiffProvider struct {
 	repoDir   string
 	reference *File
+	hashFile  fileHasher
+}
+
+func (p *DiffProvider) hashPath(filePath string) (string, error) {
+	hashFile := p.hashFile
+	if hashFile == nil {
+		hashFile = hashOfFile
+	}
+	return hashFileWithRetry(hashFile, filePath)
 }
 
 func (p *DiffProvider) ShowOutdated(files []*File) ([]*File, error) {

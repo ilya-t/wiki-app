@@ -330,9 +330,7 @@ class BackendController(
 
         if (response.code() != 200) {
             logger.log { "Changes request failed with code: ${response.code()}" }
-            quickStatusController.error(QuickStatus.STAGE,
-                RuntimeException("Staging failed with ${response.errorBody()?.string()}")
-            )
+            quickStatusController.error(QuickStatus.STAGE, stagingFailure(response.errorBody()?.string()))
             return false
         }
 
@@ -365,6 +363,16 @@ class BackendController(
 
         quickStatusController.udpate(QuickStatus.STAGED)
         return true
+    }
+
+    private fun stagingFailure(errorBody: String?): RuntimeException {
+        val body = errorBody.orEmpty()
+        val shown = if (body.length <= STAGING_ERROR_BODY_LIMIT) {
+            body
+        } else {
+            body.take(STAGING_ERROR_BODY_LIMIT) + "..."
+        }
+        return RuntimeException("Staging failed with $shown")
     }
 
     private fun canUpdateWithBackendRevision(
@@ -655,6 +663,8 @@ class BackendController(
         get() = this.file.absolutePath.substring(project.repo.absolutePath.length + 1)
 
 }
+
+private const val STAGING_ERROR_BODY_LIMIT = 300
 
 private fun List<Hashable>.flatFilesList(): List<FileHash> {
     return this.flatMap {
